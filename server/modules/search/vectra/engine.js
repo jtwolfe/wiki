@@ -8,8 +8,23 @@ let config = null;
 let vectraIndex = null;
 let removedPages = new Set();
 
+// Simple concurrency limiter without external dependencies
+async function mapWithConcurrency(items, limit, fn) {
+  const results = new Array(items.length);
+  let nextIndex = 0;
+  const workers = new Array(Math.min(limit, items.length)).fill(0).map(async () => {
+    while (true) {
+      const i = nextIndex++;
+      if (i >= items.length) break;
+      results[i] = await fn(items[i], i);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
 function getConfig() {
-  const defaults = { indexPath: './vectra-index', model: 'Xenova/all-MiniLM-L6-v2' };
+  const defaults = { indexPath: './vectra-index', model: 'Xenova/all-MiniLM-L6-v2', maxChunksPerPage: 50, maxConcurrentEmbeds: 2 };
   const appCfg = (WIKI && WIKI.data && WIKI.data.searchEngine && WIKI.data.searchEngine.config) || {};
   return Object.assign({}, defaults, appCfg);
 }
@@ -21,14 +36,32 @@ function getPageHtml(page) {
 function chunkPage(page) {
   const html = getPageHtml(page);
   const $ = cheerio.load(html || '');
-  return $('p, h1, h2, h3, h4, h5, h6, code, pre, blockquote')
+  const raw = $('p, h1, h2, h3, h4, h5, h6, code, pre, blockquote')
     .map((i, el) => $(el).text().trim())
     .get()
     .filter(t => t.length > 0);
+
+  // Soft-merge smaller lines to reduce embedding overhead
+  const merged = [];
+  let buffer = '';
+  for (const line of raw) {
+    const candidate = buffer ? (buffer + ' ' + line) : line;
+    if (candidate.length <= 600) {
+      buffer = candidate;
+    } else {
+      if (buffer) merged.push(buffer);
+      buffer = line;
+    }
+  }
+  if (buffer) merged.push(buffer);
+
+  const maxChunks = (config && config.maxChunksPerPage) || 50;
+  return merged.slice(0, maxChunks);
 }
 
 async function embedChunks(chunks) {
-  return Promise.all(chunks.map(text => embeddings(text, { service: 'transformers', model: config.model })));
+  const limit = Math.max(1, Number((config && config.maxConcurrentEmbeds) || 2));
+  return mapWithConcurrency(chunks, limit, (text) => embeddings(text, { service: 'transformers', model: config.model }));
 }
 
 async function addToVectra(pageId, chunks, vectors, pagePath) {
@@ -70,7 +103,13 @@ module.exports = {
   async activate() {
     config = getConfig();
     WIKI && WIKI.logger && WIKI.logger.info(`(SEARCH/VECTRA) Activating - indexPath=${config.indexPath}, model=${config.model}`);
-    await embeddings('', { service: 'transformers', model: config.model });
+    // Warm model once to avoid blocking first save/query
+    try {
+      await embeddings('warmup', { service: 'transformers', model: config.model });
+      WIKI && WIKI.logger && WIKI.logger.info(`(SEARCH/VECTRA) Model ready: ${config.model}`);
+    } catch (e) {
+      WIKI && WIKI.logger && WIKI.logger.warn(`(SEARCH/VECTRA) Warmup failed: ${e.message || e}`);
+    }
     vectraIndex = new LocalIndex(config.indexPath);
     try {
       await vectraIndex.createIndex();
@@ -124,11 +163,29 @@ module.exports = {
   },
 
   async created(page) {
-    await indexPage(page);
+    if (!vectraIndex) await this.activate();
+    const safe = {
+      id: page.hash || page.id,
+      pageId: page.hash || page.id,
+      path: page.path,
+      safeContent: page.safeContent || page.render || page.content || ''
+    };
+    setImmediate(() => indexPage(safe).catch(e => {
+      WIKI && WIKI.logger && WIKI.logger.warn('(SEARCH/VECTRA) created indexing failed:', e.message || e);
+    }));
   },
 
   async updated(page) {
-    await indexPage(page);
+    if (!vectraIndex) await this.activate();
+    const safe = {
+      id: page.hash || page.id,
+      pageId: page.hash || page.id,
+      path: page.path,
+      safeContent: page.safeContent || page.render || page.content || ''
+    };
+    setImmediate(() => indexPage(safe).catch(e => {
+      WIKI && WIKI.logger && WIKI.logger.warn('(SEARCH/VECTRA) updated indexing failed:', e.message || e);
+    }));
   },
 
   async deleted(page) {
@@ -139,11 +196,16 @@ module.exports = {
   async renamed(page) {
     // Remove old then index new
     if (page.hash) removedPages.add(page.hash);
-    await indexPage({
+    if (!vectraIndex) await this.activate();
+    const safe = {
       id: page.destinationHash || page.id,
+      pageId: page.destinationHash || page.id,
       path: page.destinationPath || page.path,
       safeContent: page.safeContent || page.render || page.content || ''
-    });
+    };
+    setImmediate(() => indexPage(safe).catch(e => {
+      WIKI && WIKI.logger && WIKI.logger.warn('(SEARCH/VECTRA) renamed indexing failed:', e.message || e);
+    }));
   },
 
   async rebuild() {
