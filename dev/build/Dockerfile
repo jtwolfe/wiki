@@ -1,9 +1,11 @@
 # ====================
 # --- Build Assets ---
 # ====================
-FROM node:20-alpine AS assets
+FROM node:20-bullseye-slim AS assets
 
-RUN apk add yarn g++ make cmake python3 --no-cache
+RUN apt-get update && apt-get install -y \
+    g++ make cmake python3 git \
+  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /wiki
 
@@ -15,6 +17,9 @@ COPY ./.babelrc ./.babelrc
 COPY ./.eslintignore ./.eslintignore
 COPY ./.eslintrc.yml ./.eslintrc.yml
 
+# Enable Yarn 1 via Corepack on Node 20
+RUN corepack enable && corepack prepare yarn@1.22.22 --activate
+
 RUN yarn cache clean
 RUN yarn --frozen-lockfile --non-interactive
 RUN yarn build
@@ -25,14 +30,16 @@ RUN yarn patch-package
 # ===============
 # --- Release ---
 # ===============
-FROM node:20-alpine
+FROM node:20-bullseye-slim
 LABEL maintainer="requarks.io"
 
-RUN apk add bash curl git openssh gnupg sqlite --no-cache && \
-    mkdir -p /wiki && \
-    mkdir -p /logs && \
-    mkdir -p /wiki/data/content && \
-    chown -R node:node /wiki /logs
+RUN apt-get update && apt-get install -y \
+    bash curl git openssh-client gnupg sqlite3 \
+  && rm -rf /var/lib/apt/lists/* && \
+  mkdir -p /wiki && \
+  mkdir -p /logs && \
+  mkdir -p /wiki/data/content && \
+  chown -R node:node /wiki /logs
 
 WORKDIR /wiki
 
