@@ -18,3 +18,80 @@ props:
     hint: Hugging Face model for local embeddings
     default: 'Xenova/all-MiniLM-L6-v2'
     order: 2
+  maxChunksPerPage:
+    type: Number
+    title: Max Chunks Per Page
+    hint: 0 disables the limit; indexes all content
+    default: 50
+    order: 3
+  maxConcurrentEmbeds:
+    type: Number
+    title: Max Concurrent Embeddings
+    hint: Limit concurrent embedding requests; tune for CPU/IO
+    default: 2
+    order: 4
+  warmupEnabled:
+    type: Boolean
+    title: Warm up embedding model/provider on activate
+    hint: Disable to skip initial warmup call
+    default: true
+    order: 5
+  embeddingProvider:
+    type: String
+    title: Embedding Provider
+    hint: 'stable: transformers, ollama • experimental: openai, openaiCompatible, mistral • changing provider/model requires a Rebuild'
+    enum:
+      - 'transformers'
+      - 'openai'
+      - 'mistral'
+      - 'openaiCompatible'
+      - 'ollama'
+    default: 'transformers'
+    order: 6
+  openaiBaseUrl:
+    type: String
+    title: OpenAI Base URL (experimental)
+    hint: 'For vLLM/gateways • e.g. http://localhost:8000/v1 (leave blank for OpenAI) • changing provider/model requires a Rebuild'
+    order: 7
+  openaiModel:
+    type: String
+    title: OpenAI Embedding Model (experimental)
+    hint: 'e.g. text-embedding-3-small • changing provider/model requires a Rebuild'
+    default: 'text-embedding-3-small'
+    order: 8
+  openaiApiKey:
+    type: String
+    title: OpenAI API Key (experimental)
+    hint: Optional here; you can use env OPENAI_API_KEY instead
+    sensitive: true
+    order: 9
+  mistralModel:
+    type: String
+    title: Mistral Embedding Model (experimental)
+    hint: 'e.g. mistral-embed • changing provider/model requires a Rebuild'
+    default: 'mistral-embed'
+    order: 10
+  mistralApiKey:
+    type: String
+    title: Mistral API Key (experimental)
+    hint: Optional here; you can use env MISTRAL_API_KEY instead
+    sensitive: true
+    order: 11
+  ollamaBaseUrl:
+    type: String
+    title: Ollama Base URL
+    hint: e.g. http://localhost:11434
+    default: 'http://localhost:11434'
+    order: 12
+  ollamaModel:
+    type: String
+    title: Ollama Embedding Model
+    hint: e.g. nomic-embed-text or other embedding-capable model
+    default: 'nomic-embed-text'
+    order: 13
+  httpTimeoutMs:
+    type: Number
+    title: HTTP Timeout (ms)
+    hint: Timeout for remote embedding requests (OpenAI-compatible / Ollama)
+    default: 15000
+    order: 14
